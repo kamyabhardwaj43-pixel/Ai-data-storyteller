@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>AI-Powered Data Storyteller</title>
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background: #f7f8fc; }
+    h1 { text-align: center; color: #2c3e50; }
+    .container { max-width: 1000px; margin: auto; }
+    .section { background: white; padding: 20px; margin-top: 20px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.1);}
+    #insights { white-space: pre-wrap; }
+    button {
+      background: #3498db; color: white; border: none; padding: 10px 15px;
+      border-radius: 5px; cursor: pointer; margin-top: 10px;
+    }
+    button:hover { background: #2980b9; }
+  </style>
+</head>
+<body>
+  <h1>🤖 AI-Powered Data Storyteller</h1>
+  <div class="container">
+    <div class="section">
+      <h2>📂 Upload CSV</h2>
+      <input type="file" id="csvFile" accept=".csv" />
+    </div>
+    <div class="section">
+      <h2>🔍 Dataset Preview</h2>
+      <div id="preview"></div>
+    </div>
+    <div class="section">
+      <h2>📊 Visualizations</h2>
+      <div id="barChart"></div>
+      <div id="lineChart"></div>
+      <div id="heatmap"></div>
+    </div>
+    <div class="section">
+      <h2>📝 Insights</h2>
+      <div id="insights">Upload a dataset to generate insights...</div>
+      <button onclick="generateAIInsights()">✨ Get AI Insights (HuggingFace)</button>
+    </div>
+    <div class="section">
+      <h2>📑 Download Report</h2>
+      <button onclick="downloadPDF()">⬇️ Generate PDF</button>
+    </div>
+  </div>
+  <script>
+    let dataset = []; let headers = [];
+    document.getElementById("csvFile").addEventListener("change", function(e){
+      const file = e.target.files[0];
+      Papa.parse(file, {
+        header: true,
+        dynamicTyping: true,
+        complete: function(results) {
+          dataset = results.data; headers = results.meta.fields;
+          showPreview(); generateVisualizations(); generateInsights();
+        }
+      });
+    });
+    function showPreview() {
+      let table = "<table border='1' cellpadding='5'><tr>";
+      headers.forEach(h => table += `<th>${h}</th>`); table += "</tr>";
+      dataset.slice(0,5).forEach(row => {
+        table += "<tr>"; headers.forEach(h => table += `<td>${row[h]}</td>`); table += "</tr>";
+      }); table += "</table>"; document.getElementById("preview").innerHTML = table;
+    }
+    function generateVisualizations() {
+      if(headers.length > 0){
+        let firstCol = headers[0]; let values = dataset.map(r => r[firstCol]).filter(v => v!==undefined && v!=="");
+        let counts = {}; values.forEach(v => counts[v] = (counts[v]||0)+1);
+        Plotly.newPlot("barChart", [{x: Object.keys(counts), y: Object.values(counts), type: "bar"}], {title: `Bar Chart of ${firstCol}`});
+        let numCol = headers.find(h => typeof dataset[0][h] === "number");
+        if(numCol){ let nums = dataset.map(r => r[numCol]);
+          Plotly.newPlot("lineChart", [{y: nums, type: "scatter"}], {title: `Line Chart of ${numCol}`});
+        }
+        let numericCols = headers.filter(h => typeof dataset[0][h] === "number");
+        if(numericCols.length > 1){
+          let corrMatrix = [];
+          numericCols.forEach(c1 => {
+            let row = [];
+            numericCols.forEach(c2 => {
+              let arr1 = dataset.map(r => r[c1]).filter(v=>!isNaN(v));
+              let arr2 = dataset.map(r => r[c2]).filter(v=>!isNaN(v));
+              let mean1 = arr1.reduce((a,b)=>a+b,0)/arr1.length;
+              let mean2 = arr2.reduce((a,b)=>a+b,0)/arr2.length;
+              let num=0,den1=0,den2=0;
+              for(let i=0;i<arr1.length;i++){
+                num += (arr1[i]-mean1)*(arr2[i]-mean2);
+                den1 += Math.pow(arr1[i]-mean1,2); den2 += Math.pow(arr2[i]-mean2,2);
+              }
+              row.push(num/Math.sqrt(den1*den2));
+            }); corrMatrix.push(row);
+          });
+          Plotly.newPlot("heatmap", [{z: corrMatrix,x: numericCols,y: numericCols,type: "heatmap",colorscale: "RdBu"}], {title: "Correlation Heatmap"});
+        }
+      }
+    }
+    function generateInsights() {
+      let insights = `Dataset has ${dataset.length} rows and ${headers.length} columns.\n`;
+      if(headers.length > 0){ insights += `The first column is "${headers[0]}".\n`; }
+      let numCol = headers.find(h => typeof dataset[0][h] === "number");
+      if(numCol){ let nums = dataset.map(r => r[numCol]).filter(v => !isNaN(v));
+        let avg = nums.reduce((a,b)=>a+b,0)/nums.length;
+        insights += `Average value of "${numCol}" is ${avg.toFixed(2)}.\n`; }
+      document.getElementById("insights").innerText = insights;
+    }
+    async function generateAIInsights() {
+      const apiKey = "YOUR_HUGGINGFACE_API_KEY";
+      const inputText = `Generate plain-English insights about a dataset with columns: ${headers.join(", ")} and ${dataset.length} rows.`;
+      const response = await fetch("https://api-inference.huggingface.co/models/distilgpt2", {
+        method: "POST",
+        headers: {"Authorization": `Bearer ${apiKey}`,"Content-Type": "application/json"},
+        body: JSON.stringify({ inputs: inputText })
+      });
+      const result = await response.json();
+      if(result && result[0] && result[0].generated_text){
+        document.getElementById("insights").innerText += "\nAI Insights:\n" + result[0].generated_text;
+      } else {
+        document.getElementById("insights").innerText += "\n⚠️ AI Insights not available.";
+      }
+    }
+    function downloadPDF() {
+      const { jsPDF } = window.jspdf; const doc = new jsPDF();
+      doc.text("Executive Summary Report", 10, 10);
+      doc.text(document.getElementById("insights").innerText, 10, 20);
+      doc.save("executive_summary.pdf");
+    }
+  </script>
+</body>
+</html>
